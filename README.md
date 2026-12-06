@@ -8,6 +8,12 @@ A collaborative product manager roadmap board built with React, Tailwind CSS, an
 - **Initiatives** — PM, journey, core value, status, health (stop light), progress, impact, tags, year, start bucket, optional end month, priority, "blocked by" dependencies, and Jira/Confluence links. Every edit is recorded in a per-initiative change history.
 - **Stakeholder view** — read-only, light-themed presentation page: an editable executive summary per year, summary stats, a "Needs attention" list with each item's latest update, a Gantt-style timeline (grouped by journey, PM or core value) with milestones, dependency arrows and a today marker, a Now / Next / Later mode, "Delivered" and "Expected impact" sections, and slide mode for meetings. Save named audience views with short links, copy a share link, print to PDF, or download a PNG.
 - **Compare** — save snapshots of the roadmap and see what shipped, slipped, was pulled in, was added/removed, or changed health since then.
+- **Planning** — *Needs update* (initiatives with no status update in 14+ days, by PM), *Prioritize* (RICE scores, with one click to set each quarter's priorities from them), *Capacity* (RICE effort vs each PM's quarterly capacity), *Goals* (coverage of company goals), *Ideas* (anyone submits, PMs accept or decline with a reason) and a *Decision log*.
+- **Admin settings** — editors manage PMs, journeys, core values, company goals and capacity without code changes; renames carry over to existing initiatives.
+- **Draft vs. published** — editors plan live and click **Publish** on the Stakeholder page; viewers see the last published version.
+- **Discussion** — comments with @mentions on each initiative.
+- **Weekly digest** — a ready-to-send summary of the last 7 days (shipped, health changes, new, moved, upcoming milestones, needs attention) to copy into email or Teams.
+- **Undo, shortcuts, backup** — an Undo toast after edits, keyboard shortcuts (press `?`), and a full JSON backup download from the "⋯" menu.
 - **Live sync** — changes from other people appear immediately.
 - **Shareable, remembered settings** — year, view, page and filters are kept in the URL (so links reproduce exactly what you see) and remembered per browser.
 - **CSV import/export** — from the "⋯" menu in the header.
@@ -27,10 +33,10 @@ npm run dev
 
 Data lives in the Firebase project `roadmap-919ae` (config in `src/lib/firebase.js`).
 
-1. Firebase console → **Firestore Database** → **Rules**: paste `firestore.rules` and **Publish**. (These are open rules that allow the `initiatives`, `changes`, `snapshots`, `summaries` and `presets` collections.)
+1. Firebase console → **Firestore Database** → **Rules**: paste `firestore.rules` and **Publish**. (These are open rules that allow every collection the app uses.)
 2. Load the app. If `initiatives` is empty, it seeds the demo initiatives.
 
-Collections: `initiatives/{id}`, `changes/{id}` (change history), `snapshots/{id}` (saved roadmaps for Compare), `summaries/{year}` (stakeholder executive summary), `presets/{id}` (saved stakeholder views), and — with sign-in on — `settings/access`.
+Collections: `initiatives/{id}`, `changes/{id}` (change history), `snapshots/{id}` (saved roadmaps for Compare), `summaries/{year}` (stakeholder executive summary), `presets/{id}` (saved stakeholder views), `settings/lists` (Admin lists), `comments`, `ideas`, `decisions`, `published/current` (what stakeholders see), and — with sign-in on — `settings/access`.
 
 ## Turning on sign-in (Microsoft / Outlook accounts)
 

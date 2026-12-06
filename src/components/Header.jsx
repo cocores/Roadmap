@@ -1,17 +1,35 @@
-import { Archive, Download, GitCompareArrows, LayoutDashboard, LogOut, MoreHorizontal, Moon, Plus, Presentation, Sun, Upload } from 'lucide-react'
+import {
+  Archive,
+  ClipboardList,
+  DatabaseBackup,
+  Download,
+  GitCompareArrows,
+  Keyboard,
+  LayoutDashboard,
+  LogOut,
+  Mail,
+  MoreHorizontal,
+  Moon,
+  Plus,
+  Presentation,
+  Settings,
+  Sun,
+  Upload,
+} from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { signOutUser } from '../lib/auth'
 
 const PAGES = [
   { key: 'board', label: 'Board', icon: LayoutDashboard },
   { key: 'stakeholder', label: 'Stakeholder', icon: Presentation },
+  { key: 'planning', label: 'Planning', icon: ClipboardList },
   { key: 'compare', label: 'Compare', icon: GitCompareArrows },
 ]
 
 const iconButton =
   'flex h-9 items-center gap-1.5 rounded-full border border-slate-700 bg-slate-800/60 px-2.5 py-2 text-sm text-slate-300 hover:border-slate-600 hover:text-slate-100 sm:px-3 light:border-slate-300 light:bg-white light:text-slate-600 light:hover:border-slate-400 light:hover:text-slate-800'
 
-function MoreMenu({ archivedCount, onOpenArchive, onExportCsv, onImportCsv, access }) {
+function MoreMenu({ archivedCount, onOpenArchive, onExportCsv, onImportCsv, onOpenDigest, onBackup, onOpenShortcuts, onOpenAdmin, access }) {
   const [open, setOpen] = useState(false)
   const ref = useRef(null)
   useEffect(() => {
@@ -48,6 +66,9 @@ function MoreMenu({ archivedCount, onOpenArchive, onExportCsv, onImportCsv, acce
             <Archive size={15} /> Archived
             {archivedCount > 0 && <span className="ml-auto text-xs text-slate-400">{archivedCount}</span>}
           </button>
+          <button type="button" className={item} onClick={run(onOpenDigest)}>
+            <Mail size={15} /> Weekly digest
+          </button>
           <button type="button" className={item} onClick={run(onExportCsv)}>
             <Download size={15} /> Export CSV
           </button>
@@ -56,6 +77,17 @@ function MoreMenu({ archivedCount, onOpenArchive, onExportCsv, onImportCsv, acce
               <Upload size={15} /> Import CSV
             </button>
           )}
+          <button type="button" className={item} onClick={run(onBackup)}>
+            <DatabaseBackup size={15} /> Download backup
+          </button>
+          {onOpenAdmin && (
+            <button type="button" className={item} onClick={run(onOpenAdmin)}>
+              <Settings size={15} /> Admin settings
+            </button>
+          )}
+          <button type="button" className={item} onClick={run(onOpenShortcuts)}>
+            <Keyboard size={15} /> Keyboard shortcuts <span className="ml-auto text-xs text-slate-500">?</span>
+          </button>
           {access.user && (
             <button type="button" className={item} onClick={run(signOutUser)}>
               <LogOut size={15} /> Sign out
@@ -77,6 +109,10 @@ export default function Header({
   onOpenArchive,
   onExportCsv,
   onImportCsv,
+  onOpenDigest,
+  onBackup,
+  onOpenShortcuts,
+  onOpenAdmin,
   dbConnected,
   access,
 }) {
@@ -101,7 +137,7 @@ export default function Header({
               key={key}
               type="button"
               onClick={() => onPageChange(key)}
-              className={`flex flex-1 items-center justify-center gap-1.5 rounded-full px-2 py-1.5 sm:px-3 text-sm font-medium transition md:flex-none ${
+              className={`flex flex-1 items-center justify-center gap-1.5 rounded-full px-2 py-1.5 max-[360px]:px-1 max-[360px]:text-[13px] sm:px-3 text-sm font-medium transition md:flex-none ${
                 page === key
                   ? 'bg-brand-600 text-white shadow'
                   : 'text-slate-400 hover:text-slate-100 light:text-slate-500 light:hover:text-slate-800'
@@ -145,6 +181,10 @@ export default function Header({
             onOpenArchive={onOpenArchive}
             onExportCsv={onExportCsv}
             onImportCsv={onImportCsv}
+            onOpenDigest={onOpenDigest}
+            onBackup={onBackup}
+            onOpenShortcuts={onOpenShortcuts}
+            onOpenAdmin={onOpenAdmin}
             access={access}
           />
           {onNewInitiative && (

@@ -1,6 +1,6 @@
-import { BookOpen, Link2, Lock, Target } from 'lucide-react'
+import { BookOpen, Clock, Link2, Lock, Target } from 'lucide-react'
 import { useState } from 'react'
-import { COLOR_CLASSES, coreValueColor, journeyColor, pmColor, statusColor } from '../data/constants'
+import { COLOR_CLASSES, STALE_DAYS, coreValueColor, isStale, journeyColor, pmColor, statusColor } from '../data/constants'
 
 const HEALTH_BORDER = {
   Green: 'border-l-green-500',
@@ -112,6 +112,15 @@ export default function InitiativeCard({
         {showJourney && (
           <span className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${journeyC.badge}`}>
             {initiative.journey}
+          </span>
+        )}
+        {isStale(initiative) && (
+          <span
+            title={`No status update in over ${STALE_DAYS} days`}
+            className="flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-300 ring-1 ring-inset ring-amber-500/30 light:bg-amber-500/10 light:text-amber-800"
+          >
+            <Clock size={10} />
+            Update needed
           </span>
         )}
         {blockers.length > 0 && (

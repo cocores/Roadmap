@@ -426,7 +426,7 @@ function MilestonesSlide({ initiatives, year }) {
   )
 }
 
-export default function StakeholderSlides({ initiatives, byId, year, summary, timeline, nowNextLater, onClose }) {
+export default function StakeholderSlides({ initiatives, byId, year, summary, timeline, nowNextLater, goals, onClose }) {
   const hasMilestones = initiatives.some((i) => (i.milestones ?? []).length)
   const slides = [
     { title: `Product Roadmap ${year}`, intro: true, body: <TitleSlide year={year} summary={summary} initiatives={initiatives} /> },
@@ -439,6 +439,7 @@ export default function StakeholderSlides({ initiatives, byId, year, summary, ti
     { title: 'Now / Next / Later', body: nowNextLater },
     { title: `Delivered in ${year}`, icon: Rocket, body: <DeliveredSlide initiatives={initiatives} year={year} /> },
     { title: 'Expected impact', body: <ImpactSlide initiatives={initiatives} /> },
+    ...(goals ? [{ title: 'Company goals', body: goals }] : []),
   ]
   return <SlideShow slides={slides} year={year} onClose={onClose} />
 }

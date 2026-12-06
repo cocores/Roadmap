@@ -5,12 +5,29 @@ export const HEALTH_DOT = { Green: 'bg-green-500', Yellow: 'bg-yellow-400', Red:
 
 // How the timeline rows are grouped.
 export const TIMELINE_GROUPS = {
-  journey: { label: 'Journey', key: (i) => i.journey, order: JOURNEYS.map((j) => j.name), color: journeyColor },
-  pm: { label: 'PM', key: (i) => i.pm, order: PMS.map((p) => p.name), color: pmColor },
+  // `order` is a getter: the lists can be edited on the Admin page.
+  journey: {
+    label: 'Journey',
+    key: (i) => i.journey,
+    get order() {
+      return JOURNEYS.map((j) => j.name)
+    },
+    color: journeyColor,
+  },
+  pm: {
+    label: 'PM',
+    key: (i) => i.pm,
+    get order() {
+      return PMS.map((p) => p.name)
+    },
+    color: pmColor,
+  },
   coreValue: {
     label: 'Core value',
     key: (i) => i.coreValue || 'No core value',
-    order: [...CORE_VALUES.map((c) => c.name), 'No core value'],
+    get order() {
+      return [...CORE_VALUES.map((c) => c.name), 'No core value']
+    },
     color: coreValueColor,
   },
 }

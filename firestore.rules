@@ -24,5 +24,24 @@ service cloud.firestore {
     match /presets/{id} {
       allow read, create, delete: if true;
     }
+    // Editable lists (PMs, journeys, core values, goals, capacity).
+    match /settings/lists {
+      allow read, write: if true;
+    }
+    // Discussion on initiatives: append-only.
+    match /comments/{id} {
+      allow read, create: if true;
+    }
+    // Idea intake: anyone submits; triage updates the status.
+    match /ideas/{id} {
+      allow read, create, update: if true;
+    }
+    match /decisions/{id} {
+      allow read, create, delete: if true;
+    }
+    // The version stakeholders see.
+    match /published/{id} {
+      allow read, write: if true;
+    }
   }
 }

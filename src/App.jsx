@@ -1,22 +1,40 @@
 import { useEffect, useMemo, useState } from 'react'
+import AdminView from './components/AdminView'
 import ArchivedPanel from './components/ArchivedPanel'
 import Board from './components/Board'
 import CompareView from './components/CompareView'
+import DigestDialog from './components/DigestDialog'
 import Controls from './components/Controls'
 import Header from './components/Header'
 import ImportDialog from './components/ImportDialog'
 import InitiativeModal from './components/InitiativeModal'
+import PlanningView from './components/PlanningView'
+import ShortcutsDialog from './components/ShortcutsDialog'
 import SignInScreen from './components/SignInScreen'
 import StakeholderView from './components/StakeholderView'
+import UndoToast from './components/UndoToast'
 import {
   JOURNEYS,
+  PMS,
+  applyLists,
   bucketForMonth,
   firstMonthOfBucket,
   initiativeYear,
   sortByPriority,
 } from './data/constants'
 import { initialInitiatives } from './data/mockInitiatives'
-import { batchWrite, createInitiative, getPreset, normalizeInitiative, subscribeInitiatives, updateInitiative } from './lib/api'
+import {
+  batchWrite,
+  createInitiative,
+  fetchBackup,
+  getPreset,
+  normalizeInitiative,
+  publishRoadmap,
+  subscribeInitiatives,
+  subscribeLists,
+  subscribePublished,
+  updateInitiative,
+} from './lib/api'
 import { useAccess } from './lib/auth'
 import { downloadCsv, initiativesToCsv } from './lib/csv'
 import { parseQuery, readInitialSettings, useSyncedSettings } from './lib/urlState'
@@ -27,6 +45,7 @@ const DEFAULT_SETTINGS = {
   view: 'Quarter',
   layout: 'timeline',
   tl: 'journey',
+  ptab: 'stale',
   pm: [],
   journey: [],
   cv: [],
@@ -53,6 +72,14 @@ export default function App() {
   const [editingInitiative, setEditingInitiative] = useState(null)
   const [archivedPanelOpen, setArchivedPanelOpen] = useState(false)
   const [importOpen, setImportOpen] = useState(false)
+  const [digestOpen, setDigestOpen] = useState(false)
+  const [shortcutsOpen, setShortcutsOpen] = useState(false)
+  // Bumped whenever the editable lists (PMs, journeys…) load or change, so
+  // everything re-renders with the new names.
+  const [, setListsVersion] = useState(0)
+  const [published, setPublished] = useState(undefined)
+  const [showDraft, setShowDraft] = useState(false)
+  const [toast, setToast] = useState(null)
 
   useSyncedSettings(settings)
   const set = (key) => (value) =>
@@ -61,6 +88,38 @@ export default function App() {
   useEffect(() => {
     document.documentElement.classList.toggle('light', theme === 'light')
   }, [theme])
+
+  // Keyboard shortcuts (ignored while typing in a field or with a dialog open).
+  useEffect(() => {
+    function onKey(e) {
+      if (e.metaKey || e.ctrlKey || e.altKey) return
+      const t = e.target
+      if (t.closest?.('input, textarea, select, [contenteditable="true"]')) return
+      if (document.querySelector('.fixed.inset-0')) {
+        if (e.key === 'Escape') setShortcutsOpen(false)
+        return
+      }
+      const go = (page) => setSettings((st) => ({ ...st, page }))
+      const actions = {
+        n: () => canEdit && (setEditingInitiative(null), setModalOpen(true)),
+        '/': () => document.getElementById('roadmap-search')?.focus(),
+        b: () => go('board'),
+        s: () => go('stakeholder'),
+        p: () => go('planning'),
+        c: () => go('compare'),
+        '[': () => setSettings((st) => ({ ...st, year: st.year - 1 })),
+        ']': () => setSettings((st) => ({ ...st, year: st.year + 1 })),
+        '?': () => setShortcutsOpen(true),
+      }
+      const action = actions[e.key]
+      if (action) {
+        e.preventDefault()
+        action()
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [canEdit])
 
   // Replace every setting with a saved view's (filters, layout, year…).
   function applyQuery(query) {
@@ -86,6 +145,20 @@ export default function App() {
   }, [presetId, canLoadPreset])
 
   const canRead = access.status === 'open' || access.status === 'signedIn'
+
+  useEffect(() => {
+    if (!canRead) return undefined
+    return subscribeLists((lists) => {
+      applyLists(lists)
+      setListsVersion((v) => v + 1)
+    })
+  }, [canRead])
+
+  useEffect(() => {
+    if (!canRead) return undefined
+    return subscribePublished(setPublished)
+  }, [canRead])
+
   useEffect(() => {
     if (!canRead) return undefined
     return subscribeInitiatives(
@@ -165,29 +238,132 @@ export default function App() {
     })
   }
 
+  // Offers "Undo" for a few seconds after a change: restores the fields the
+  // change touched to what they were.
+  function offerUndo(message, patches) {
+    const restore = {}
+    for (const [id, patch] of Object.entries(patches)) {
+      const before = byId[id]
+      if (!before) continue
+      restore[id] = Object.fromEntries(Object.keys(patch).map((k) => [k, before[k] ?? null]))
+    }
+    setToast({
+      id: Date.now(),
+      message,
+      undo: () => {
+        applyLocal(restore)
+        persist(
+          batchWrite(
+            Object.entries(restore).map(([id, patch]) => ({ id, patch, before: { ...byId[id], ...patches[id] } })),
+            user
+          )
+        )
+        setToast(null)
+      },
+    })
+  }
+
   function handleSave(data) {
     if (!canEdit) return
     if (data.id) {
       const before = byId[data.id]
-      applyLocal({ [data.id]: data })
-      persist(updateInitiative(data.id, data, before, user))
+      const patch = { ...data }
+      if ((patch.statusNote ?? '') !== (before?.statusNote ?? '')) patch.statusNoteUpdatedAt = new Date().toISOString()
+      applyLocal({ [data.id]: patch })
+      persist(updateInitiative(data.id, patch, before, user))
+      offerUndo(`Saved “${data.title}”`, { [data.id]: patch })
     } else {
-      const newInitiative = normalizeInitiative(crypto.randomUUID(), { ...data, archived: false })
+      const newInitiative = normalizeInitiative(crypto.randomUUID(), {
+        ...data,
+        archived: false,
+        statusNoteUpdatedAt: data.statusNote ? new Date().toISOString() : null,
+      })
       applyLocal({ [newInitiative.id]: newInitiative })
       persist(createInitiative(newInitiative, user))
+      setToast({
+        id: Date.now(),
+        message: `Created “${newInitiative.title}”`,
+        undo: () => {
+          applyLocal({ [newInitiative.id]: { archived: true } })
+          persist(updateInitiative(newInitiative.id, { archived: true }, newInitiative, user))
+          setToast(null)
+        },
+      })
     }
     closeModal()
   }
 
-  function patchOne(id, patch) {
+  function patchOne(id, patch, undoMessage) {
     if (!canEdit) return
     const before = byId[id]
     applyLocal({ [id]: patch })
     persist(updateInitiative(id, patch, before, user))
+    if (undoMessage) offerUndo(undoMessage, { [id]: patch })
+  }
+
+  // Several initiatives at once (RICE priorities, renames, accepted ideas).
+  function patchMany(patches, undoMessage) {
+    if (!canEdit) return
+    const items = Object.entries(patches)
+      .filter(([id]) => byId[id])
+      .map(([id, patch]) => ({ id, patch, before: byId[id] }))
+    if (!items.length) return
+    if (undoMessage) offerUndo(undoMessage, patches)
+    applyLocal(patches)
+    persist(batchWrite(items, user))
+  }
+
+  function handleRename(renames) {
+    const patches = {}
+    for (const i of initiatives) {
+      for (const { field, from, to } of renames) {
+        if (i[field] === from) patches[i.id] = { ...(patches[i.id] ?? {}), [field]: to }
+      }
+    }
+    patchMany(patches)
+  }
+
+  function handleAcceptIdea(idea) {
+    const initiative = normalizeInitiative(crypto.randomUUID(), {
+      title: idea.title,
+      description: idea.description ?? '',
+      pm: PMS[0]?.name,
+      journey: idea.journey || JOURNEYS[0]?.name,
+      status: 'Planned',
+      health: 'Green',
+      // Start of next quarter (or Q4 if we're already there).
+      startMonth: Math.min(9, (Math.floor(new Date().getMonth() / 3) + 1) * 3),
+      year: settings.year,
+      archived: false,
+    })
+    applyLocal({ [initiative.id]: initiative })
+    persist(createInitiative(initiative, user))
+    setToast({ id: Date.now(), message: `Added “${initiative.title}” to the roadmap — open it to assign a PM and timing` })
+    return initiative.id
+  }
+
+  async function handlePublish() {
+    try {
+      await publishRoadmap(initiatives.filter((i) => !i.archived), user)
+      setToast({ id: Date.now(), message: 'Published — stakeholders now see this version' })
+    } catch (err) {
+      setToast({ id: Date.now(), message: `Couldn't publish: ${err.message}` })
+    }
+  }
+
+  async function handleBackup() {
+    const data = await fetchBackup()
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `roadmap-backup-${new Date().toISOString().slice(0, 10)}.json`
+    a.click()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
   }
 
   function handleArchive(id) {
-    patchOne(id, { archived: true })
+    patchOne(id, { archived: true }, `Archived “${byId[id]?.title ?? 'initiative'}”`)
     closeModal()
   }
 
@@ -217,7 +393,7 @@ export default function App() {
     if (!initiative) return
     const startMonth = firstMonthOfBucket(bucket, settings.view)
     if (bucketForMonth(initiative.startMonth, settings.view) === bucket && (!journey || journey === initiative.journey)) return
-    patchOne(id, movePatch(initiative, startMonth, journey))
+    patchOne(id, movePatch(initiative, startMonth, journey), `Moved “${initiative.title}” to ${bucket}`)
   }
 
   // Drop `draggedId` just above `targetId`: it joins the target's bucket (and
@@ -252,6 +428,7 @@ export default function App() {
       }
     })
     if (!items.length) return
+    offerUndo(`Re-ranked “${dragged.title}”`, patches)
     applyLocal(patches)
     persist(batchWrite(items, user))
   }
@@ -271,6 +448,21 @@ export default function App() {
     const year = new Date().toISOString().slice(0, 10)
     downloadCsv(`roadmap-${year}.csv`, initiativesToCsv(initiatives.filter((i) => !i.archived)))
   }
+
+  // Stakeholders see the last published version; editors can switch to the
+  // live draft. With nothing published yet, everyone sees live data.
+  const viewingPublished = !!published && !(canEdit && showDraft)
+  const stakeSource = viewingPublished ? published.initiatives : initiatives
+  const stakeAllYears = stakeSource.filter(matchesFilters)
+  const stakeYear = stakeAllYears.filter((i) => initiativeYear(i) === settings.year)
+  const comparable = (list) =>
+    JSON.stringify(
+      list
+        .filter((i) => !i.archived)
+        .map(({ updatedAt: _u, ...rest }) => rest)
+        .sort((a, b) => a.id.localeCompare(b.id))
+    )
+  const hasUnpublished = canEdit && (!published || comparable(published.initiatives) !== comparable(initiatives))
 
   if (access.status === 'loading' || access.status === 'signedOut') {
     return <SignInScreen loading={access.status === 'loading'} />
@@ -312,6 +504,10 @@ export default function App() {
         onOpenArchive={() => setArchivedPanelOpen(true)}
         onExportCsv={handleExport}
         onImportCsv={canEdit ? () => setImportOpen(true) : null}
+        onOpenDigest={() => setDigestOpen(true)}
+        onBackup={handleBackup}
+        onOpenShortcuts={() => setShortcutsOpen(true)}
+        onOpenAdmin={canEdit ? () => set('page')('admin') : null}
         dbConnected={dbConnected}
         access={access}
       />
@@ -339,8 +535,15 @@ export default function App() {
         <>
           {controls}
           <StakeholderView
-            initiatives={filtered}
-            initiativesAllYears={filteredAllYears}
+            initiatives={stakeYear}
+            initiativesAllYears={stakeAllYears}
+            publishInfo={{
+              published,
+              viewingPublished,
+              hasUnpublished,
+              onToggleDraft: () => setShowDraft((d) => !d),
+              onPublish: handlePublish,
+            }}
             byId={byId}
             year={settings.year}
             settings={settings}
@@ -351,6 +554,27 @@ export default function App() {
             onCardClick={openEditModal}
           />
         </>
+      )}
+
+      {settings.page === 'planning' && (
+        <>
+          {controls}
+          <PlanningView
+            tab={settings.ptab}
+            onTabChange={set('ptab')}
+            initiatives={filtered}
+            allInitiatives={initiatives}
+            canEdit={canEdit}
+            user={user}
+            onOpen={openEditModal}
+            onApplyPriorities={(patches) => patchMany(patches, 'Updated priorities from RICE')}
+            onAcceptIdea={handleAcceptIdea}
+          />
+        </>
+      )}
+
+      {settings.page === 'admin' && (
+        <AdminView initiatives={initiatives} canEdit={canEdit} user={user} onRename={handleRename} />
       )}
 
       {settings.page === 'compare' && (
@@ -365,6 +589,7 @@ export default function App() {
           initiative={editingInitiative ? byId[editingInitiative.id] ?? editingInitiative : null}
           allInitiatives={initiatives}
           readOnly={!canEdit}
+          user={user}
           onClose={closeModal}
           onSave={handleSave}
           onArchive={handleArchive}
@@ -378,6 +603,10 @@ export default function App() {
           onRestore={canEdit ? handleRestore : null}
         />
       )}
+
+      {digestOpen && <DigestDialog initiatives={initiatives} onClose={() => setDigestOpen(false)} />}
+      {shortcutsOpen && <ShortcutsDialog canEdit={canEdit} onClose={() => setShortcutsOpen(false)} />}
+      {toast && <UndoToast key={toast.id} toast={toast} onDismiss={() => setToast(null)} />}
 
       {importOpen && (
         <ImportDialog existing={initiatives} onClose={() => setImportOpen(false)} onImport={handleImport} />

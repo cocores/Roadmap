@@ -4,7 +4,8 @@ import { CORE_VALUES, HEALTH, JOURNEYS, MONTHS, PMS, STATUSES } from '../data/co
 const COLUMNS = [
   'id', 'title', 'description', 'pm', 'journey', 'coreValue', 'status', 'health',
   'progress', 'impact', 'tags', 'year', 'startMonth', 'endMonth', 'priority',
-  'blockedBy', 'statusNote', 'milestones', 'trackerLink', 'confluenceLink',
+  'blockedBy', 'statusNote', 'milestones', 'reach', 'impactScore', 'confidence', 'effort',
+  'trackerLink', 'confluenceLink',
 ]
 
 function escapeCell(value) {
@@ -133,6 +134,13 @@ export function csvToInitiatives(text, existing) {
     const blockedBy = get('blockedBy')
     if (blockedBy != null) data.blockedBy = blockedBy.split(/[;,]/).map((t) => t.trim()).filter(Boolean)
 
+    for (const col of ['reach', 'impactScore', 'confidence', 'effort']) {
+      const v = get(col)
+      if (v == null) continue
+      if (v === '') data[col] = null
+      else if (Number.isFinite(Number(v)) && Number(v) > 0) data[col] = Number(v)
+      else problems.push(`${col} "${v}" should be a positive number`)
+    }
     for (const col of ['progress', 'year', 'priority']) {
       const v = get(col)
       if (v == null || v === '') {

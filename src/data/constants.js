@@ -45,6 +45,45 @@ export const JOURNEYS = [
   { name: 'Site Support', color: 'blue' },
 ]
 
+// ─── Editable lists ────────────────────────────────────────────────────────
+// PMS, JOURNEYS and CORE_VALUES above are the defaults. Editors can change
+// them on the Admin page; the saved lists (Firestore settings/lists) are
+// copied into these same arrays in place, so every import sees them.
+// GOALS: company goals initiatives can support. CAPACITY: person-months
+// each PM can take on per quarter (DEFAULT_CAPACITY when not set).
+export const GOALS = []
+export const CAPACITY = {}
+export const DEFAULT_CAPACITY = 3
+
+function replaceAll(target, items) {
+  target.splice(0, target.length, ...items)
+}
+
+export function applyLists(lists) {
+  if (!lists) return
+  if (Array.isArray(lists.pms) && lists.pms.length) replaceAll(PMS, lists.pms)
+  if (Array.isArray(lists.journeys) && lists.journeys.length) replaceAll(JOURNEYS, lists.journeys)
+  if (Array.isArray(lists.coreValues)) replaceAll(CORE_VALUES, lists.coreValues)
+  if (Array.isArray(lists.goals)) replaceAll(GOALS, lists.goals)
+  if (lists.capacity && typeof lists.capacity === 'object') {
+    for (const k of Object.keys(CAPACITY)) delete CAPACITY[k]
+    Object.assign(CAPACITY, lists.capacity)
+  }
+}
+
+export function currentLists() {
+  return {
+    pms: PMS.map((x) => ({ ...x })),
+    journeys: JOURNEYS.map((x) => ({ ...x })),
+    coreValues: CORE_VALUES.map((x) => ({ ...x })),
+    goals: GOALS.map((x) => ({ ...x })),
+    capacity: { ...CAPACITY },
+  }
+}
+
+// Colors offered when adding a PM, journey or core value.
+export const PALETTE = ['brand', 'sky', 'violet', 'amber', 'emerald', 'rose', 'indigo', 'cyan', 'fuchsia', 'orange', 'lime', 'pink', 'blue', 'teal', 'purple', 'yellow', 'slate']
+
 export const STATUSES = [
   { name: 'Planned', color: 'slate' },
   { name: 'In Progress', color: 'blue' },
@@ -160,8 +199,56 @@ export const FIELD_LABELS = {
   priority: 'Priority',
   statusNote: 'Latest update',
   milestones: 'Milestones',
+  goals: 'Goals',
+  reach: 'Reach',
+  impactScore: 'Impact score',
+  confidence: 'Confidence',
+  effort: 'Effort',
   blockedBy: 'Blocked by',
   trackerLink: 'Ticket link',
   confluenceLink: 'Confluence link',
   archived: 'Archived',
+}
+
+// ─── Prioritization (RICE) ─────────────────────────────────────────────────
+// Reach × Impact × Confidence ÷ Effort. Null until all four are filled in.
+export const RICE_IMPACT = [
+  { value: 3, label: 'Massive (3)' },
+  { value: 2, label: 'High (2)' },
+  { value: 1, label: 'Medium (1)' },
+  { value: 0.5, label: 'Low (0.5)' },
+  { value: 0.25, label: 'Minimal (0.25)' },
+]
+export const RICE_CONFIDENCE = [
+  { value: 100, label: 'High (100%)' },
+  { value: 80, label: 'Medium (80%)' },
+  { value: 50, label: 'Low (50%)' },
+]
+
+export function riceScore(i) {
+  const { reach, impactScore, confidence, effort } = i
+  if (![reach, impactScore, confidence, effort].every((v) => typeof v === 'number' && v > 0)) return null
+  return Math.round((reach * impactScore * (confidence / 100)) / effort)
+}
+
+// ─── Freshness ─────────────────────────────────────────────────────────────
+export const STALE_DAYS = 14
+
+// When the initiative was last given a status update (or, failing that,
+// edited at all). Null when unknown (e.g. local demo data).
+export function lastUpdatedAt(i) {
+  const t = i.statusNoteUpdatedAt ? Date.parse(i.statusNoteUpdatedAt) : i.updatedAt
+  return Number.isFinite(t) ? t : null
+}
+
+// Live work doesn't need updates; everything else should get one at least
+// every STALE_DAYS days.
+export function isStale(i, now = Date.now()) {
+  if (i.archived || i.status === 'Live') return false
+  const t = lastUpdatedAt(i)
+  return t != null && now - t > STALE_DAYS * 86400000
+}
+
+export function daysSince(t, now = Date.now()) {
+  return Math.floor((now - t) / 86400000)
 }

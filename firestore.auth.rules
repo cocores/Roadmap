@@ -48,5 +48,26 @@ service cloud.firestore {
       allow read: if signedIn();
       allow create, delete: if isEditor();
     }
+    match /settings/lists {
+      allow read: if signedIn();
+      allow write: if isEditor();
+    }
+    match /comments/{id} {
+      allow read: if signedIn();
+      allow create: if signedIn() && request.resource.data.by == request.auth.token.email;
+    }
+    match /ideas/{id} {
+      allow read: if signedIn();
+      allow create: if signedIn() && request.resource.data.status == 'New';
+      allow update: if isEditor();
+    }
+    match /decisions/{id} {
+      allow read: if signedIn();
+      allow create, delete: if isEditor();
+    }
+    match /published/{id} {
+      allow read: if signedIn();
+      allow write: if isEditor();
+    }
   }
 }

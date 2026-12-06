@@ -1,6 +1,7 @@
 import {
   addDoc,
   collection,
+  limit,
   deleteDoc,
   doc,
   getDoc,
@@ -32,7 +33,8 @@ const presetsCol = collection(db, 'presets')
 const TRACKED_FIELDS = [
   'title', 'description', 'pm', 'journey', 'coreValue', 'status', 'health',
   'progress', 'impact', 'tags', 'startMonth', 'endMonth', 'year', 'priority',
-  'blockedBy', 'statusNote', 'milestones', 'trackerLink', 'confluenceLink', 'archived',
+  'blockedBy', 'statusNote', 'milestones', 'goals', 'reach', 'impactScore', 'confidence', 'effort',
+  'trackerLink', 'confluenceLink', 'archived',
 ]
 
 export function normalizeInitiative(id, d) {
@@ -55,13 +57,22 @@ export function normalizeInitiative(id, d) {
     blockedBy: d.blockedBy ?? [],
     statusNote: d.statusNote ?? '',
     milestones: d.milestones ?? [],
+    goals: d.goals ?? [],
+    reach: d.reach ?? null,
+    impactScore: d.impactScore ?? null,
+    confidence: d.confidence ?? null,
+    effort: d.effort ?? null,
+    statusNoteUpdatedAt: d.statusNoteUpdatedAt ?? null,
+    // Firestore Timestamp → milliseconds (kept as a plain number so the
+    // object can be copied into snapshots and published versions).
+    updatedAt: d.updatedAt?.toMillis?.() ?? (typeof d.updatedAt === 'number' ? d.updatedAt : null),
     trackerLink: d.trackerLink ?? null,
     confluenceLink: d.confluenceLink ?? null,
     archived: d.archived ?? false,
   }
 }
 
-function initiativeFields({ id: _id, ...rest }) {
+function initiativeFields({ id: _id, updatedAt: _updatedAt, ...rest }) {
   return rest
 }
 
@@ -255,4 +266,134 @@ export async function savePreset(name, settingsQuery, user) {
 
 export function deletePreset(id) {
   return deleteDoc(doc(presetsCol, id))
+}
+
+// ─── Editable lists (Admin page) ───────────────────────────────────────────
+export function subscribeLists(onData) {
+  return onSnapshot(
+    doc(db, 'settings', 'lists'),
+    (snap) => onData(snap.exists() ? snap.data() : null),
+    () => onData(null)
+  )
+}
+
+export function saveLists(lists, user) {
+  return setDoc(doc(db, 'settings', 'lists'), { ...lists, by: user ?? null, at: serverTimestamp() })
+}
+
+// ─── Comments on initiatives ───────────────────────────────────────────────
+const commentsCol = collection(db, 'comments')
+
+export function subscribeComments(initiativeId, onData, onError) {
+  return onSnapshot(
+    query(commentsCol, where('initiativeId', '==', initiativeId)),
+    (snap) =>
+      onData(
+        snap.docs
+          .map((d) => ({ id: d.id, ...d.data(), at: d.data().at?.toDate?.() ?? null }))
+          .sort((a, b) => (a.at?.getTime() ?? Infinity) - (b.at?.getTime() ?? Infinity))
+      ),
+    onError
+  )
+}
+
+export function addComment(initiativeId, text, user) {
+  return addDoc(commentsCol, { initiativeId, text, by: user ?? null, at: serverTimestamp() })
+}
+
+// ─── Idea intake ───────────────────────────────────────────────────────────
+const ideasCol = collection(db, 'ideas')
+
+export function subscribeIdeas(onData, onError) {
+  return onSnapshot(
+    ideasCol,
+    (snap) =>
+      onData(
+        snap.docs
+          .map((d) => ({ id: d.id, ...d.data(), at: d.data().at?.toDate?.() ?? null }))
+          .sort((a, b) => (b.at?.getTime() ?? Infinity) - (a.at?.getTime() ?? Infinity))
+      ),
+    onError
+  )
+}
+
+export function addIdea(idea, user) {
+  return addDoc(ideasCol, { ...idea, status: 'New', by: user ?? null, at: serverTimestamp() })
+}
+
+export function updateIdea(id, patch, user) {
+  return updateDoc(doc(ideasCol, id), { ...patch, triagedBy: user ?? null, triagedAt: serverTimestamp() })
+}
+
+// ─── Decision log ──────────────────────────────────────────────────────────
+const decisionsCol = collection(db, 'decisions')
+
+export function subscribeDecisions(onData, onError) {
+  return onSnapshot(
+    decisionsCol,
+    (snap) =>
+      onData(snap.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => (b.date ?? '').localeCompare(a.date ?? ''))),
+    onError
+  )
+}
+
+export function addDecision(decision, user) {
+  return addDoc(decisionsCol, { ...decision, by: user ?? null, at: serverTimestamp() })
+}
+
+export function deleteDecision(id) {
+  return deleteDoc(doc(decisionsCol, id))
+}
+
+// ─── Draft vs published ────────────────────────────────────────────────────
+// Stakeholders see the last published copy; editors keep planning live.
+export function subscribePublished(onData) {
+  return onSnapshot(
+    doc(db, 'published', 'current'),
+    (snap) => {
+      if (!snap.exists()) return onData(null)
+      const d = snap.data()
+      onData({
+        by: d.by ?? null,
+        at: d.at?.toDate?.() ?? null,
+        initiatives: (d.initiatives ?? []).map((i) => normalizeInitiative(i.id, i)),
+      })
+    },
+    () => onData(null)
+  )
+}
+
+export function publishRoadmap(initiatives, user) {
+  return setDoc(doc(db, 'published', 'current'), {
+    by: user ?? null,
+    at: serverTimestamp(),
+    initiatives: initiatives.map((i) => ({ ...i })),
+  })
+}
+
+// ─── Weekly digest ─────────────────────────────────────────────────────────
+export async function fetchChangesSince(date) {
+  const snapshot = await getDocs(query(changesCol, where('at', '>=', date), orderBy('at', 'desc'), limit(500)))
+  return snapshot.docs.map((d) => ({ id: d.id, ...d.data(), at: d.data().at?.toDate?.() ?? null }))
+}
+
+// ─── Backup ────────────────────────────────────────────────────────────────
+// Everything the app stores, as plain JSON (timestamps → ISO strings).
+export async function fetchBackup() {
+  const plain = (v) => {
+    if (v?.toDate) return v.toDate().toISOString()
+    if (Array.isArray(v)) return v.map(plain)
+    if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, plain(x)]))
+    return v
+  }
+  const out = { exportedAt: new Date().toISOString(), collections: {} }
+  for (const name of ['initiatives', 'changes', 'snapshots', 'summaries', 'presets', 'comments', 'ideas', 'decisions', 'settings', 'published']) {
+    try {
+      const snap = await getDocs(collection(db, name))
+      out.collections[name] = snap.docs.map((d) => ({ id: d.id, ...plain(d.data()) }))
+    } catch (err) {
+      out.collections[name] = { error: err.message }
+    }
+  }
+  return out
 }

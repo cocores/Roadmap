@@ -95,7 +95,8 @@ export default function Controls({
             type="text"
             value={search}
             onChange={(e) => onSearchChange(e.target.value)}
-            placeholder="Search by title or tag..."
+            id="roadmap-search"
+            placeholder="Search by title or tag…  ( / )"
             className="w-full rounded-full border border-slate-700 bg-slate-800/60 py-2 pl-9 pr-3 text-sm text-slate-200 placeholder:text-slate-500 outline-none focus:border-brand-500 light:border-slate-300 light:bg-white light:text-slate-800"
           />
         </div>

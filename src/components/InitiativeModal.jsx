@@ -1,4 +1,4 @@
-import { Diamond, History, Plus, Trash2, X } from 'lucide-react'
+import { Diamond, History, MessageSquare, Plus, Trash2, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import {
   CORE_VALUES,
@@ -10,11 +10,16 @@ import {
   bucketForMonth,
   firstMonthOfBucket,
   FIELD_LABELS,
+  GOALS,
+  PMS as PM_LIST,
+  RICE_CONFIDENCE,
+  RICE_IMPACT,
+  riceScore,
   MONTHS,
   initiativeYear,
   yearOptions,
 } from '../data/constants'
-import { fetchHistory } from '../lib/api'
+import { addComment, fetchHistory, subscribeComments } from '../lib/api'
 import ConfirmDialog from './ConfirmDialog'
 
 const NO_CORE_VALUE = 'None'
@@ -27,6 +32,11 @@ const LAMPS = [
   { name: 'Yellow', lit: 'bg-yellow-400 shadow-[0_0_10px_2px] shadow-yellow-400/70', off: 'bg-yellow-950 ring-1 ring-inset ring-yellow-900/60' },
   { name: 'Green', lit: 'bg-green-500 shadow-[0_0_10px_2px] shadow-green-500/70', off: 'bg-green-950 ring-1 ring-inset ring-green-900/60' },
 ]
+
+function numOrNull(v) {
+  const n = Number(v)
+  return v === '' || v == null || !Number.isFinite(n) || n <= 0 ? null : n
+}
 
 function buildForm(view, initiative, defaultYear) {
   if (!initiative) {
@@ -48,6 +58,11 @@ function buildForm(view, initiative, defaultYear) {
       blockedBy: [],
       statusNote: '',
       milestones: [],
+      goals: [],
+      reach: '',
+      impactScore: '',
+      confidence: '',
+      effort: '',
       trackerLink: '',
       confluenceLink: '',
     }
@@ -70,6 +85,11 @@ function buildForm(view, initiative, defaultYear) {
     blockedBy: initiative.blockedBy ?? [],
     statusNote: initiative.statusNote ?? '',
     milestones: initiative.milestones ?? [],
+    goals: initiative.goals ?? [],
+    reach: initiative.reach ?? '',
+    impactScore: initiative.impactScore ?? '',
+    confidence: initiative.confidence ?? '',
+    effort: initiative.effort ?? '',
     trackerLink: initiative.trackerLink || '',
     confluenceLink: initiative.confluenceLink || '',
   }
@@ -83,6 +103,7 @@ export default function InitiativeModal({
   initiative,
   allInitiatives = [],
   readOnly = false,
+  user = null,
   onClose,
   onSave,
   onArchive,
@@ -120,6 +141,11 @@ export default function InitiativeModal({
       endMonth: form.endMonth === '' ? null : Math.max(startMonth, Number(form.endMonth)),
       blockedBy: form.blockedBy,
       statusNote: form.statusNote.trim(),
+      goals: form.goals.filter((g) => GOALS.some((x) => x.id === g)),
+      reach: numOrNull(form.reach),
+      impactScore: numOrNull(form.impactScore),
+      confidence: numOrNull(form.confidence),
+      effort: numOrNull(form.effort),
       milestones: form.milestones
         .map((m) => ({ name: m.name.trim(), date: m.date }))
         .filter((m) => m.name && m.date)
@@ -305,6 +331,35 @@ export default function InitiativeModal({
 
           <MilestonesEditor value={form.milestones} onChange={(v) => update('milestones', v)} year={form.year} />
 
+          {GOALS.length > 0 && (
+            <div>
+              <span className="mb-1.5 block text-xs font-medium text-slate-400 light:text-slate-500">Supports company goals</span>
+              <div className="flex flex-wrap gap-2">
+                {GOALS.map((g) => {
+                  const on = form.goals.includes(g.id)
+                  return (
+                    <label
+                      key={g.id}
+                      className={`flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-xs ${
+                        on ? 'border-brand-500 bg-brand-500/15 text-brand-300 light:text-brand-800' : 'border-slate-700 text-slate-400 light:border-slate-300'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        className="sr-only"
+                        checked={on}
+                        onChange={(e) => update('goals', e.target.checked ? [...form.goals, g.id] : form.goals.filter((x) => x !== g.id))}
+                      />
+                      {g.name}
+                    </label>
+                  )
+                })}
+              </div>
+            </div>
+          )}
+
+          <RiceFields form={form} update={update} />
+
           <BlockedByPicker
             value={form.blockedBy}
             onChange={(v) => update('blockedBy', v)}
@@ -365,6 +420,7 @@ export default function InitiativeModal({
 
           </fieldset>
 
+          {initiative && <Comments initiativeId={initiative.id} user={user} />}
           {initiative && <HistoryList initiativeId={initiative.id} />}
 
           {!readOnly && (
@@ -566,5 +622,133 @@ function MilestonesEditor({ value, onChange, year }) {
         </button>
       </div>
     </div>
+  )
+}
+
+function RiceFields({ form, update }) {
+  const score = riceScore({
+    reach: numOrNull(form.reach),
+    impactScore: numOrNull(form.impactScore),
+    confidence: numOrNull(form.confidence),
+    effort: numOrNull(form.effort),
+  })
+  return (
+    <details className="rounded-xl border border-slate-800 light:border-slate-200" open={score != null}>
+      <summary className="flex cursor-pointer items-center justify-between px-3 py-2 text-xs font-semibold uppercase tracking-wide text-slate-500">
+        Prioritization (RICE)
+        <span className="normal-case tracking-normal text-slate-300 light:text-slate-700">
+          {score != null ? <>Score <strong className="tabular-nums">{score.toLocaleString()}</strong></> : 'Not scored'}
+        </span>
+      </summary>
+      <div className="grid grid-cols-2 gap-3 px-3 pb-3">
+        <Field label="Reach (people / quarter)">
+          <input type="number" min={0} value={form.reach} onChange={(e) => update('reach', e.target.value)} className={inputClass} placeholder="e.g. 20000" />
+        </Field>
+        <Field label="Impact">
+          <select value={form.impactScore} onChange={(e) => update('impactScore', e.target.value)} className={inputClass}>
+            <option value="">—</option>
+            {RICE_IMPACT.map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <Field label="Confidence">
+          <select value={form.confidence} onChange={(e) => update('confidence', e.target.value)} className={inputClass}>
+            <option value="">—</option>
+            {RICE_CONFIDENCE.map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <Field label="Effort (person-months)">
+          <input type="number" min={0} step={0.5} value={form.effort} onChange={(e) => update('effort', e.target.value)} className={inputClass} placeholder="e.g. 4" />
+        </Field>
+      </div>
+    </details>
+  )
+}
+
+// Highlights @Name mentions of known PMs.
+function renderMentions(text) {
+  const names = PM_LIST.map((p) => p.name).sort((a, b) => b.length - a.length)
+  if (!names.length) return text
+  const re = new RegExp(`(@(?:${names.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')}))`, 'g')
+  return text.split(re).map((part, i) =>
+    part.startsWith('@') && names.includes(part.slice(1)) ? (
+      <span key={i} className="rounded bg-brand-500/15 px-1 font-medium text-brand-300 light:text-brand-800">
+        {part}
+      </span>
+    ) : (
+      part
+    )
+  )
+}
+
+function Comments({ initiativeId, user }) {
+  const [comments, setComments] = useState(null)
+  const [text, setText] = useState('')
+  const [error, setError] = useState('')
+  const [posting, setPosting] = useState(false)
+
+  useEffect(() => subscribeComments(initiativeId, setComments, (err) => setError(err.message)), [initiativeId])
+
+  async function post() {
+    if (!text.trim()) return
+    setPosting(true)
+    setError('')
+    try {
+      await addComment(initiativeId, text.trim(), user)
+      setText('')
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setPosting(false)
+    }
+  }
+
+  return (
+    <section className="mt-5 rounded-xl border border-slate-800 p-3 light:border-slate-200">
+      <h3 className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-slate-500">
+        <MessageSquare size={13} /> Discussion {comments?.length ? `(${comments.length})` : ''}
+      </h3>
+      <div className="max-h-56 space-y-2.5 overflow-y-auto">
+        {comments?.length === 0 && <p className="text-xs text-slate-500">No comments yet. Ask a question or share context — type @ and a PM&apos;s name to mention them.</p>}
+        {comments?.map((c) => (
+          <div key={c.id} className="text-sm">
+            <div className="text-xs text-slate-500">
+              <span className="font-medium text-slate-300 light:text-slate-700">{c.by || 'Someone'}</span>
+              {c.at && ` · ${c.at.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}`}
+            </div>
+            <p className="whitespace-pre-line text-slate-200 light:text-slate-800">{renderMentions(c.text)}</p>
+          </div>
+        ))}
+      </div>
+      {error && (
+        <p className="mt-2 text-xs text-amber-500">
+          {error}
+          {/permission/i.test(error) && ' — publish the updated Firestore rules (firestore.rules).'}
+        </p>
+      )}
+      <div className="mt-2 flex gap-2">
+        <textarea
+          rows={2}
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) post()
+          }}
+          placeholder="Add a comment… (Ctrl/⌘ + Enter to post)"
+          className={`${inputClass} flex-1`}
+          aria-label="Comment"
+        />
+        <button type="button" onClick={post} disabled={posting || !text.trim()} className="self-end rounded-full bg-brand-600 px-3 py-2 text-sm font-medium text-white disabled:opacity-40">
+          Post
+        </button>
+      </div>
+    </section>
   )
 }
